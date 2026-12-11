@@ -73,7 +73,7 @@ def connect(device=None, *, auto_open: bool = True, **kwargs) -> Senxor:
     auto_open : bool, optional
         Whether to automatically open the device, by default True
     **kwargs
-        Additional arguments to pass to the Senxor constructor.
+        Additional arguments to pass to the interface constructor (e.g. ``baudrate``, ``config``).
 
     Returns
     -------
@@ -101,8 +101,8 @@ def connect(device=None, *, auto_open: bool = True, **kwargs) -> Senxor:
             raise ValueError("No devices found")
         device = devices[0]
 
-    interface = InterfaceRegistry.create_interface(device)
-    senxor = Senxor(interface, auto_open=auto_open, **kwargs)
+    interface = InterfaceRegistry.create_interface(device, **kwargs)
+    senxor = Senxor(interface, auto_open=auto_open)
     return senxor
 
 

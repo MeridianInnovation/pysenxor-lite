@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from dataclasses import asdict, dataclass, replace
+from typing import TYPE_CHECKING, Any, cast
 
 from serial import PortNotOpenError, Serial, SerialException
 from serial.tools import list_ports
@@ -46,51 +47,79 @@ def list_senxor_serial_ports(exclude_open_ports: bool = True) -> list[SerialPort
     return senxor_ports
 
 
+@dataclass(frozen=True)
+class SerialConfig:
+    """Configuration for a serial port connection."""
+
+    baudrate: int = 115200
+    bytesize: int = 8
+    parity: str = "N"
+    stopbits: float = 1
+    xonxoff: bool = False
+    rtscts: bool = False
+    dsrdtr: bool = False
+    timeout: float | None = 1
+    write_timeout: float | None = 0.2
+    exclusive: bool = True
+
+    def to_serial_settings(self) -> dict[str, Any]:
+        """Convert to a settings dictionary for ``serial.Serial.apply_settings``."""
+        return asdict(self)
+
+
 class SerialPort(IDevice):
     INTERFACE_TYPE = "serial"
 
-    def __init__(self, port: ListPortInfo):
+    def __init__(
+        self,
+        port: str | ListPortInfo,
+        *,
+        config: SerialConfig | None = None,
+        baudrate: int | None = None,
+    ):
         self.port = port
+        resolved_config = config or SerialConfig()
+        if baudrate is not None:
+            resolved_config = replace(resolved_config, baudrate=baudrate)
+        self.config = resolved_config
 
     @property
     def name(self) -> str:
+        if isinstance(self.port, str):
+            return self.port
         return self.port.name
 
     @property
     def device(self) -> str:
+        if isinstance(self.port, str):
+            return self.port
         return self.port.device
 
     @property
-    def vid(self) -> int:
+    def vid(self) -> int | None:
+        if isinstance(self.port, str):
+            return None
         return self.port.vid
 
     @property
-    def pid(self) -> int:
+    def pid(self) -> int | None:
+        if isinstance(self.port, str):
+            return None
         return self.port.pid
 
     def __repr__(self) -> str:
-        return f"SerialPort(port={self.port})"
+        if self.config == SerialConfig():
+            return f"SerialPort(port={self.port!r})"
+        return f"SerialPort(port={self.port!r}, config={self.config!r})"
 
     def __str__(self) -> str:
         return f"SerialPort {self.name}"
 
 
 class SerialTransport(SerialTransportBase):
-    SENXOR_SERIAL_PARAMS: ClassVar[dict[str, Any]] = {
-        "baudrate": 115200,
-        "bytesize": 8,
-        "parity": "N",
-        "stopbits": 1,
-        "xonxoff": False,
-        "rtscts": False,
-        "dsrdtr": False,
-        "timeout": 1,
-        "write_timeout": 0.2,
-        "exclusive": True,
-    }
-
-    def __init__(self, device: SerialPort):
+    def __init__(self, device: SerialPort, config: SerialConfig | None = None):
         super().__init__(device)
+        self.config = config or device.config
         self.ser: Serial = Serial()
 
     @property
@@ -101,10 +130,9 @@ class SerialTransport(SerialTransportBase):
         device = cast("SerialPort", self.device)
         if self.ser.is_open:
             return
-        else:
-            self.ser.port = device.device
-            self.ser.apply_settings(self.SENXOR_SERIAL_PARAMS)
-            self.ser.open()
+        self.ser.port = device.device
+        self.ser.apply_settings(self.config.to_serial_settings())
+        self.ser.open()
 
     def close(self) -> None:
         self.ser.close()
@@ -140,10 +168,17 @@ class SerialTransport(SerialTransportBase):
 class SerialInterface(SerialInterfaceBase):
     TRANSPORT_CLASS = SerialTransport
 
-    def __init__(self, device: SerialPort):
-        if not is_serial_port_senxor(device.port):
-            raise ValueError(f"The serial port {device.device} is not a senxor device.")
-        super().__init__(device)
+    def __init__(
+        self,
+        device: SerialPort,
+        *,
+        config: SerialConfig | None = None,
+        baudrate: int | None = None,
+    ):
+        resolved_config = config or device.config
+        if baudrate is not None:
+            resolved_config = replace(resolved_config, baudrate=baudrate)
+        super().__init__(device, config=resolved_config)
 
     @property
     def device(self) -> SerialPort:

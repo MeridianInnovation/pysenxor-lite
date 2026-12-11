@@ -1,6 +1,7 @@
 # Copyright (c) 2025-2026 Meridian Innovation. All rights reserved.
 
 from senxor.interface.serial_port.core import (
+    SerialConfig,
     SerialInterface,
     SerialPort,
     is_serial_port_senxor,
@@ -8,6 +9,7 @@ from senxor.interface.serial_port.core import (
 )
 
 __all__ = [
+    "SerialConfig",
     "SerialInterface",
     "SerialPort",
     "is_serial_port_senxor",

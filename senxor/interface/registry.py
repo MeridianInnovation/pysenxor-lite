@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -88,17 +88,17 @@ class InterfaceRegistry:
         return interface_class.list_devices()
 
     @classmethod
-    def create_interface(cls, device: IDevice) -> ISenxorInterface:
+    def create_interface(cls, device: IDevice, **kwargs: Any) -> ISenxorInterface:
         interface_type = getattr(type(device), "INTERFACE_TYPE", None)
         if interface_type is not None:
             device_class, interface_class = cls.get(interface_type)
             if not isinstance(device, device_class):
                 msg = f"Device type {type(device)!r} does not match interface '{interface_type}'"
                 raise ValueError(msg)
-            return interface_class(device)
+            return interface_class(device, **kwargs)
 
         for name in cls._interface_names():
             device_class, interface_class = cls._resolve(name)
             if isinstance(device, device_class):
-                return interface_class(device)
+                return interface_class(device, **kwargs)
         raise ValueError(f"Unsupported device type: {type(device)}")

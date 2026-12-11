@@ -90,10 +90,10 @@ class SerialInterfaceBase(ISenxorInterface):
 
     TRANSPORT_CLASS: ClassVar[type[SerialTransportBase]]
 
-    def __init__(self, device: IDevice) -> None:
+    def __init__(self, device: IDevice, **transport_kwargs: Any) -> None:
         self._device = device
         self.logger = get_logger().bind(name=device.name)
-        self.transport = self.TRANSPORT_CLASS(device)
+        self.transport = self.TRANSPORT_CLASS(device, **transport_kwargs)
         self.processor = SerialAckProcessor(self.transport, self.logger)
         self._op_lock = threading.Lock()
 
