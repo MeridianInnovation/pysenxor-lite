@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import inspect
-from typing import TYPE_CHECKING, ClassVar, Generic, TypeVar, cast, overload
+from typing import TYPE_CHECKING, ClassVar, Generic, TypeVar, overload
 
 if TYPE_CHECKING:
     from senxor.regmap.core import SenxorFieldsManager, SenxorRegistersManager
@@ -84,9 +84,12 @@ class Register:
             The register value.
 
         """
-        if self._value is None or (self.self_reset and refresh):
-            self.read()
-        return cast("int", self._value)
+        with self.regmap._cache_lock:
+            self.regmap._check_ready()
+            value = self._value
+        if value is None or (self.self_reset and refresh):
+            return self.read()
+        return value
 
     def set(self, value: int) -> None:
         """Set the value of the register.
@@ -228,9 +231,12 @@ class Field:
             The field value.
 
         """
-        if self._value is None or (self.self_reset and refresh):
-            self.read()
-        return cast("int", self._value)
+        with self.fieldmap.regmap._cache_lock:
+            self.fieldmap.regmap._check_ready()
+            value = self._value
+        if value is None or (self.self_reset and refresh):
+            return self.read()
+        return value
 
     def set(self, value: int, *, force: bool = False) -> None:
         """Set the value of the field.

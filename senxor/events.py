@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Callable, Literal, cast, overload
 
 import numpy as np
 
+from senxor.log import get_logger
 from senxor.proc import process_senxor_data
 
 if TYPE_CHECKING:
@@ -95,7 +96,11 @@ class SenxorEvents:
     def _stop_acquisition_thread(self) -> None:
         self._acquisition_stop.set()
         if self._acquisition_thread is not None:
+            if self._acquisition_thread is threading.current_thread():
+                return
             self._acquisition_thread.join(timeout=3)
+            if self._acquisition_thread.is_alive():
+                raise RuntimeError("Acquisition thread did not stop; cannot safely reopen the device.")
             self._acquisition_thread = None
 
     def _acquisition_loop(self) -> None:
@@ -104,24 +109,26 @@ class SenxorEvents:
             if listener is None:
                 break
             try:
+                generation = self._senxor.regs._operation_generation()
                 header_bytes, data_bytes = self._senxor.interface.read(self._senxor.get_read_timeout())
-            except Exception as e:
-                error_listener = self._error_listener
-                if error_listener is not None:
-                    error_listener(e)
-                break
-
-            header = np.frombuffer(header_bytes, dtype=np.uint16) if header_bytes is not None else None
-            is_adc_enabled = self._senxor.fields.ADC_ENABLE.get() == 1
-            frame = process_senxor_data(
-                cast("bytes", data_bytes),
-                adc=is_adc_enabled,
-                dk=self._senxor.get_dk_enabled(),
-            )
-            try:
+                header = np.frombuffer(header_bytes, dtype=np.uint16) if header_bytes is not None else None
+                is_adc_enabled = self._senxor.fields.ADC_ENABLE.get() == 1
+                frame = process_senxor_data(
+                    cast("bytes", data_bytes),
+                    adc=is_adc_enabled,
+                    dk=self._senxor.get_dk_enabled(),
+                )
+                with self._senxor.regs._cache_lock:
+                    self._senxor.regs._check_generation(generation)
                 listener(header, frame)
             except Exception as e:
+                if self._acquisition_stop.is_set():
+                    break
+                if not self._senxor.is_connected:
+                    self._senxor.regs.invalidate_cache(require_reinitialization=True)
                 error_listener = self._error_listener
                 if error_listener is not None:
                     error_listener(e)
+                else:
+                    get_logger(name=self._senxor.name).exception("data_acquisition_failed", error=e)
                 break

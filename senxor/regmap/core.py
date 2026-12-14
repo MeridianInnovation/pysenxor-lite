@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING, cast
 
+from senxor.error import SenxorLostConnectionError, SenxorNotConnectedError, SenxorReinitializationRequiredError
 from senxor.log import get_logger
 from senxor.regmap.fields import Fields
 from senxor.regmap.registers import Registers
@@ -65,12 +67,67 @@ class SenxorRegistersManager(Registers):
     def __init__(self, interface: ISenxorInterface):
         self.interface: ISenxorInterface = interface
         self._log = get_logger(name=self.interface.device.name)
+        self._cache_lock = threading.RLock()
+        self._generation = 0
+        self._managed_connection = False
+        self._requires_reinitialization = False
+        self._initializing_thread: int | None = None
         self.registers: dict[int, Register] = {register.address: register(self) for register in self.__regs__}
         self._registers_by_name: dict[RegisterName, Register] = {
             register.name: register for register in self.registers.values()
         }
 
         self.fieldmap = SenxorFieldsManager(self)
+
+    def invalidate_cache(self, addr: int | None = None, *, require_reinitialization: bool = False) -> None:
+        """Invalidate a register and its fields, or all cached device state."""
+        with self._cache_lock:
+            self._generation += 1
+            self._requires_reinitialization |= require_reinitialization
+            addresses = self.registers if addr is None else (addr,)
+            for address in addresses:
+                reg = self.registers.get(address)
+                if reg is not None:
+                    reg._value = None
+                    for name in self.fieldmap.__reg2fields__.get(address, []):
+                        self.fieldmap.fields[name]._value = None
+
+    def _begin_connection(self) -> None:
+        with self._cache_lock:
+            self.invalidate_cache()
+            self._managed_connection = True
+            self._requires_reinitialization = False
+            self._initializing_thread = threading.get_ident()
+
+    def _finish_connection(self) -> None:
+        with self._cache_lock:
+            self._check_ready()
+            self._initializing_thread = None
+
+    def _check_ready(self) -> None:
+        if self._requires_reinitialization:
+            raise SenxorReinitializationRequiredError("Device state requires reconnection and reinitialization.")
+        if self._initializing_thread is not None and self._initializing_thread != threading.get_ident():
+            raise SenxorReinitializationRequiredError("Device initialization is still in progress.")
+        if self._managed_connection and self.interface.is_connected is False:
+            self.invalidate_cache(require_reinitialization=True)
+            raise SenxorNotConnectedError
+
+    def _invalidate_after_error(self, error: Exception, addr: int | None = None) -> None:
+        disconnected = isinstance(error, (SenxorLostConnectionError, SenxorNotConnectedError)) or (
+            self._managed_connection and self.interface.is_connected is False
+        )
+        self.invalidate_cache(None if disconnected else addr, require_reinitialization=disconnected)
+
+    def _operation_generation(self) -> int:
+        with self._cache_lock:
+            self._check_ready()
+            return self._generation
+
+    def _check_generation(self, generation: int) -> None:
+        self._check_ready()
+        if generation != self._generation:
+            raise SenxorReinitializationRequiredError("Device state changed during the operation.")
 
     def __iter__(self) -> Iterator[Register]:
         return iter(self.registers.values())
@@ -83,7 +140,8 @@ class SenxorRegistersManager(Registers):
 
     @property
     def cache(self) -> dict[int, int | None]:
-        return {addr: reg._value for addr, reg in self.registers.items()}
+        with self._cache_lock:
+            return {addr: reg._value for addr, reg in self.registers.items()}
 
     def refresh_all(self) -> None:
         """Refresh the cache of all registers and fields."""
@@ -103,14 +161,19 @@ class SenxorRegistersManager(Registers):
         """Read a register value from the senxor."""
         self._check_valid_addr(addr)
         self._warn_unknown_reg(addr, "read")
+        generation = self._operation_generation()
         try:
             value = self.interface.read_reg(addr)
         except Exception as e:
+            self._invalidate_after_error(e, addr)
             self._log.exception("read_reg_failed", op="read", addr=addr, error=e)
             raise e
         else:
-            self._update_reg_value(addr, value)
-            updated_fields = self.fieldmap._update_field_values({addr: value})
+            with self._cache_lock:
+                self._check_generation(generation)
+                self._update_reg_value(addr, value)
+                updated_fields = self.fieldmap._update_field_values({addr: value}, notify=False)
+            self.fieldmap._notify_fields_changed(updated_fields)
             self._log.info("read_reg_success", op="read", addr=addr, value=value, updated_fields=updated_fields)
             return value
 
@@ -119,14 +182,25 @@ class SenxorRegistersManager(Registers):
         self._check_valid_addr(addr)
         self._check_reg_writable(addr)
         self._warn_unknown_reg(addr, "write")
+        generation = self._operation_generation()
+        is_reset = addr == 0x00 and bool(value & 0x01)
+        if is_reset:
+            self.invalidate_cache(require_reinitialization=True)
         try:
             self.interface.write_reg(addr, value)
         except Exception as e:
+            if not is_reset:
+                self._invalidate_after_error(e, addr)
             self._log.exception("write_reg_failed", op="write", addr=addr, error=e)
             raise e
         else:
-            self._update_reg_value(addr, value)
-            updated_fields = self.fieldmap._update_field_values({addr: value})
+            if is_reset:
+                return
+            with self._cache_lock:
+                self._check_generation(generation)
+                self._update_reg_value(addr, value)
+                updated_fields = self.fieldmap._update_field_values({addr: value}, notify=False)
+            self.fieldmap._notify_fields_changed(updated_fields)
             self._log.info(
                 "write_reg_success",
                 op="write",
@@ -141,15 +215,20 @@ class SenxorRegistersManager(Registers):
         for addr in addrs:
             self._check_valid_addr(addr)
             self._warn_unknown_reg(addr, "read_regs")
+        generation = self._operation_generation()
         try:
             values = self.interface.read_regs(addrs)
         except Exception as e:
+            self._invalidate_after_error(e)
             self._log.exception("read_regs_failed", op="read", addrs=addrs, error=e)
             raise e
         else:
-            for addr, value in values.items():
-                self._update_reg_value(addr, value)
-            fields_updated = self.fieldmap._update_field_values(values)
+            with self._cache_lock:
+                self._check_generation(generation)
+                for addr, value in values.items():
+                    self._update_reg_value(addr, value)
+                fields_updated = self.fieldmap._update_field_values(values, notify=False)
+            self.fieldmap._notify_fields_changed(fields_updated)
             self._log.info("read_regs_success", op="read", values=values, fields_updated=fields_updated)
             return values
 
@@ -238,14 +317,16 @@ class SenxorFieldsManager(Fields):
 
     @property
     def cache(self) -> dict[FieldName, int | None]:
-        return {field.name: field._value for field in self.fields.values()}  # type: ignore[reportReturnType]
+        with self.regmap._cache_lock:
+            return {field.name: field._value for field in self.fields.values()}  # type: ignore[reportReturnType]
 
     @property
     def cache_display(self) -> dict[FieldName, str | int | float | None]:
-        return {
-            field.name: None if field._value is None else field.get_display(field._value)
-            for field in self.fields.values()
-        }  # type: ignore[reportReturnType]
+        with self.regmap._cache_lock:
+            return {
+                field.name: None if field._value is None else field.get_display(field._value)
+                for field in self.fields.values()
+            }  # type: ignore[reportReturnType]
 
     def get_field(self, name: FieldName) -> Field:
         """Get a field instance by name."""
@@ -262,7 +343,6 @@ class SenxorFieldsManager(Fields):
         reg = self.regmap.get_reg(field.address)
         reg_value = reg.read()
         field_value = self._decode_field_value(reg_value, field.bits_range)
-        field._update_value(field_value)
         return field_value
 
     def set_field(self, name: FieldName, value: int, *, force: bool = False) -> None:
@@ -277,10 +357,9 @@ class SenxorFieldsManager(Fields):
         reg_value = reg.get()
         new_reg_value = self._encode_field_value(reg_value, value, field.bits_range)
         self.regmap.write_reg(reg.address, new_reg_value)
-        field._update_value(value)
         self._log.info("set_field_success", name=field.name, value=value)
 
-    def _update_field_values(self, regs: dict[int, int]) -> dict[str, int]:
+    def _update_field_values(self, regs: dict[int, int], *, notify: bool = True) -> dict[str, int]:
         updated_fields: dict[str, int] = {}
         for addr, reg_value in regs.items():
             if addr not in self.regmap.registers:
@@ -292,10 +371,13 @@ class SenxorFieldsManager(Fields):
                     updated_fields[field.name] = field_value
                     field._update_value(field_value)
 
+        if notify:
+            self._notify_fields_changed(updated_fields)
+        return updated_fields
+
+    def _notify_fields_changed(self, updated_fields: dict[str, int]) -> None:
         if updated_fields and self._fields_changed_callback is not None:
             self._fields_changed_callback(updated_fields)
-
-        return updated_fields
 
     def _warn_unavailable_fields(self, fields: dict[str, int]) -> None:
         for name, value in fields.items():

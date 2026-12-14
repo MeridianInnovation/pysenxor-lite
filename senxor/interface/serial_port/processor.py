@@ -94,7 +94,9 @@ class SerialTransportReadThread:
             if self.worker_thread.is_alive():
                 self.logger.warning("read_thread_stopped_timeout", thread=self.worker_thread.name)
                 self.clean_up()
-                self.logger.info("forced_clean_up")
+                self.worker_thread.join(timeout=3)
+                if self.worker_thread.is_alive():
+                    raise RuntimeError("Serial read thread did not stop; cannot safely reopen the transport.")
             self.worker_thread = None
 
     def _worker_loop(self) -> None:
@@ -170,6 +172,18 @@ class SerialAckProcessor:
         raise e
 
     def _on_reader_started(self) -> None:
+        self._buffer = ByteFIFO()
+        for ready, queue in (
+            (self.gfra_ready, self.gfra_queue),
+            (self.rreg_ready, self.rreg_queue),
+            (self.wreg_ready, self.wreg_queue),
+            (self.rrse_ready, self.rrse_queue),
+        ):
+            with ready:
+                queue.clear()
+        with self._fatal_error_lock:
+            self._fatal_error = None
+        self.no_module_event.clear()
         self._reset_statis()
         self.state = AckProcessorState.UNKNOWN
 

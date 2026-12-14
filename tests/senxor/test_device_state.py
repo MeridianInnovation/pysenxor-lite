@@ -1,4 +1,10 @@
+import threading
+
+import numpy as np
+import pytest
+
 from senxor.core import Senxor
+from senxor.error import SenxorNotConnectedError, SenxorReinitializationRequiredError
 from senxor.interface.protocol import DeviceState
 from tests.senxor.conftest import MockDevice, MockInterface
 
@@ -20,6 +26,207 @@ class TrackingMockInterface(MockInterface):
 
 
 class TestDeviceStateSync:
+    def test_open_does_not_configure_device_if_stream_stop_fails(self, monkeypatch):
+        interface = TrackingMockInterface(MockDevice())
+        _seed_mock_values(interface)
+        interface.values[0xB1] = 2
+        writes = []
+        original_write = interface.write_reg
+
+        def ignore_stop(address, value):
+            writes.append((address, value))
+            if address != 0xB1:
+                original_write(address, value)
+
+        monkeypatch.setattr(interface, "write_reg", ignore_stop)
+        with pytest.raises(RuntimeError, match="stream did not stop"):
+            Senxor(interface)
+        assert writes == [(0xB1, 0)]
+        assert not interface.is_connected
+
+    def test_concurrent_access_is_rejected_until_open_finishes(self, monkeypatch):
+        interface = TrackingMockInterface(MockDevice())
+        _seed_mock_values(interface)
+        senxor = Senxor(interface, auto_open=False)
+        started = threading.Event()
+        release = threading.Event()
+        errors = []
+        original_setup = senxor._setup_senxor
+
+        def delayed_setup():
+            started.set()
+            assert release.wait(5)
+            original_setup()
+
+        def open_device():
+            try:
+                senxor.open()
+            except Exception as error:
+                errors.append(error)
+
+        monkeypatch.setattr(senxor, "_setup_senxor", delayed_setup)
+        thread = threading.Thread(target=open_device)
+        thread.start()
+        try:
+            assert started.wait(5)
+            with pytest.raises(SenxorReinitializationRequiredError, match="initialization"):
+                senxor.fields.EMISSIVITY.get()
+            with pytest.raises(SenxorReinitializationRequiredError, match="initialization"):
+                senxor.open()
+        finally:
+            release.set()
+            thread.join(5)
+        assert not thread.is_alive()
+        assert errors == []
+        assert senxor.fields.EMISSIVITY.get() == 0
+
+    def test_close_rejects_reopen_until_acquisition_thread_stops(self, monkeypatch):
+        interface = TrackingMockInterface(MockDevice())
+        _seed_mock_values(interface)
+        senxor = Senxor(interface)
+        started = threading.Event()
+        release = threading.Event()
+        errors = []
+
+        def delayed_read(_timeout=None):
+            started.set()
+            assert release.wait(5)
+            return None, None
+
+        monkeypatch.setattr(interface, "read", delayed_read)
+        senxor._events._data_listener = lambda _header, _frame: None
+        senxor._events._error_listener = errors.append
+        senxor.start_stream()
+        thread = senxor._events._acquisition_thread
+        assert thread is not None
+        assert started.wait(5)
+        original_join = thread.join
+
+        def skip_join(timeout=None):
+            assert timeout == 3
+
+        monkeypatch.setattr(thread, "join", skip_join)
+        try:
+            with pytest.raises(RuntimeError, match="Acquisition thread did not stop"):
+                senxor.close()
+            assert not interface.is_connected
+            assert senxor._events._acquisition_thread is thread
+            with pytest.raises(RuntimeError, match="Acquisition thread did not stop"):
+                senxor.open()
+        finally:
+            release.set()
+            original_join(5)
+        assert not thread.is_alive()
+        assert errors == []
+        monkeypatch.setattr(thread, "join", original_join)
+        senxor.open()
+        assert senxor.is_connected
+        senxor.close()
+
+    def test_close_and_reopen_discards_cached_values(self):
+        interface = TrackingMockInterface(MockDevice())
+        _seed_mock_values(interface)
+        interface.values[0xCA] = 90
+        senxor = Senxor(interface)
+        assert senxor.fields.EMISSIVITY.get() == 90
+
+        senxor.close()
+        assert senxor.fields.cache["EMISSIVITY"] is None
+        interface.values[0xCA] = 42
+        senxor.open()
+
+        assert senxor.fields.EMISSIVITY.get() == 42
+
+    def test_disconnect_invalidates_cached_fields(self):
+        interface = TrackingMockInterface(MockDevice())
+        _seed_mock_values(interface)
+        senxor = Senxor(interface)
+        assert senxor.fields.EMISSIVITY.get() == 0
+        interface.close()
+
+        with pytest.raises(SenxorNotConnectedError):
+            senxor.fields.EMISSIVITY.get()
+        assert senxor.fields.cache["EMISSIVITY"] is None
+        with pytest.raises(SenxorReinitializationRequiredError):
+            senxor.fields.EMISSIVITY.get()
+
+    @pytest.mark.parametrize("via_field", [False, True])
+    def test_reset_invalidates_unrelated_cached_registers(self, via_field):
+        interface = TrackingMockInterface(MockDevice())
+        _seed_mock_values(interface)
+        interface.values[0xCA] = 90
+        senxor = Senxor(interface)
+        assert senxor.fields.EMISSIVITY.get() == 90
+        if via_field:
+            senxor.fields.SW_RESET.set(1)
+        else:
+            senxor.write_reg(0x00, 1)
+
+        assert senxor.fields.cache["EMISSIVITY"] is None
+        assert senxor.regs.cache[0xCA] is None
+        interface.values[0xCA] = 42
+        with pytest.raises(SenxorReinitializationRequiredError):
+            senxor.fields.EMISSIVITY.get()
+        senxor.close()
+        senxor.open()
+        assert senxor.fields.EMISSIVITY.get() == 42
+
+    def test_reset_timeout_still_requires_reinitialization(self, monkeypatch):
+        interface = TrackingMockInterface(MockDevice())
+        _seed_mock_values(interface)
+        senxor = Senxor(interface)
+        senxor.fields.EMISSIVITY.get()
+
+        def fail_write(_address, _value):
+            raise TimeoutError("reset acknowledgement lost")
+
+        monkeypatch.setattr(interface, "write_reg", fail_write)
+        with pytest.raises(TimeoutError):
+            senxor.write_reg(0x00, 1)
+        assert senxor.fields.cache["EMISSIVITY"] is None
+        with pytest.raises(SenxorReinitializationRequiredError):
+            senxor.fields.EMISSIVITY.get()
+
+    def test_reset_during_empty_nonblocking_read_is_reported(self, monkeypatch):
+        interface = TrackingMockInterface(MockDevice())
+        _seed_mock_values(interface)
+        senxor = Senxor(interface)
+        senxor.start_stream()
+
+        def read_with_reset(_timeout=None):
+            senxor.write_reg(0x00, 1)
+            return None, None
+
+        monkeypatch.setattr(interface, "read", read_with_reset)
+        with pytest.raises(SenxorReinitializationRequiredError):
+            senxor.read(block=False)
+
+    @pytest.mark.parametrize("event", [False, True])
+    def test_reset_during_acquisition_does_not_deliver_frame(self, event, monkeypatch):
+        interface = TrackingMockInterface(MockDevice())
+        _seed_mock_values(interface)
+        senxor = Senxor(interface)
+        senxor.start_stream()
+
+        def read_with_reset(_timeout=None):
+            senxor.write_reg(0x00, 1)
+            return None, np.zeros(80 * 62, dtype=np.uint16).tobytes()
+
+        monkeypatch.setattr(interface, "read", read_with_reset)
+        if not event:
+            with pytest.raises(SenxorReinitializationRequiredError):
+                senxor.read()
+        else:
+            received = []
+            errors = []
+            senxor._events._data_listener = lambda _header, frame: received.append(frame)
+            senxor._events._error_listener = errors.append
+            senxor._events._acquisition_stop.clear()
+            senxor._events._acquisition_loop()
+            assert received == []
+            assert len(errors) == 1
+            assert isinstance(errors[0], SenxorReinitializationRequiredError)
+
     def test_open_syncs_state(self):
         interface = TrackingMockInterface(MockDevice())  # pyright: ignore[reportAbstractUsage]
         _seed_mock_values(interface)

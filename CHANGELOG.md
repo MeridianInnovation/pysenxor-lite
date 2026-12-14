@@ -1,3 +1,11 @@
+## Unreleased
+
+### Fix
+
+- Invalidate register and field caches after reset, connection loss, and uncertain writes; require application-managed reconnection after reset.
+- Discard buffered serial frames and acknowledgements when reopening a connection.
+- Verify the continuous-stream bit is clear by hardware readback before completing `stop_stream()`.
+
 ## v3.1.7 (2026-10-29)
 
 ### Fix

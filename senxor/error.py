@@ -21,6 +21,10 @@ class SenxorNotConnectedError(Exception):
         super().__init__(*args, msg)
 
 
+class SenxorReinitializationRequiredError(RuntimeError):
+    """Device state is invalid and requires application-managed reconnection."""
+
+
 class SenxorLostConnectionError(Exception):
     """Device lost connection."""
 

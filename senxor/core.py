@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Callable, Literal, overload
 
 import numpy as np
 
-from senxor.error import SenxorResponseTimeoutError
+from senxor.error import SenxorLostConnectionError, SenxorNotConnectedError, SenxorResponseTimeoutError
 from senxor.events import SenxorEvents
 from senxor.helper import SenxorHelperMixin
 from senxor.interface.protocol import DeviceState
@@ -110,40 +110,60 @@ class Senxor(SenxorHelperMixin):
         """Open the senxor. If the senxor is already connected, do nothing."""
         self._logger = get_logger(name=self.name)
         if self.is_connected:
+            self.regs._operation_generation()
             self._logger.info("senxor_already_opened")
             return
         self._logger.info("opening_senxor")
         time_start = time.time()
-        self.interface.open()
+        self.regs.invalidate_cache(require_reinitialization=True)
 
-        self.stop_stream()
-        # Read readonly registers(device info registers) and cache the values.
-        for reg in self.regs:
-            if not reg.writable:
-                reg.get()
+        try:
+            self.interface.open()
+            self.regs._begin_connection()
+            self.stop_stream()
+            # Read readonly registers(device info registers) and cache the values.
+            for reg in self.regs:
+                if not reg.writable:
+                    reg.get()
 
-        self._setup_senxor()
-        self._device_state.init()
+            self._setup_senxor()
+            self._device_state.init()
 
-        time_cost = int((time.time() - time_start) * 1000)
-        self._logger.info(
-            "open_senxor_success",
-            device=self.device,
-            startup_time=f"{time_cost}ms",
-            fw_version=self.get_fw_version(),
-            module_type=self.get_module_type(),
-            sn=self.get_sn(),
-        )
+            time_cost = int((time.time() - time_start) * 1000)
+            fw_version = self.get_fw_version()
+            module_type = self.get_module_type()
+            sn = self.get_sn()
+            self.regs._finish_connection()
+            self._logger.info(
+                "open_senxor_success",
+                device=self.device,
+                startup_time=f"{time_cost}ms",
+                fw_version=fw_version,
+                module_type=module_type,
+                sn=sn,
+            )
+        except Exception:
+            self.regs.invalidate_cache(require_reinitialization=True)
+            try:
+                self.interface.close()
+            except Exception:
+                self._logger.exception("close_after_open_failure")
+            raise
         self._events.notify_opened()
 
     def close(self):
         """Close the senxor. If the senxor is not connected, do nothing."""
+        self._events._acquisition_stop.set()
+        self.regs.invalidate_cache(require_reinitialization=True)
         if not self.is_connected:
+            self._events.notify_closing()
             return
 
         self._logger.info("closing_senxor")
-        self._events.notify_closing()
-        self.interface.close()
+        try:
+            self._events.notify_closing()
+        finally:
+            self.interface.close()
         self._logger.info("close_senxor_success")
         self._events.notify_closed()
 
@@ -218,6 +238,8 @@ class Senxor(SenxorHelperMixin):
         """Stop the stream mode."""
         try:
             self.fields.CONTINUOUS_STREAM.set(0)
+            if self.fields.CONTINUOUS_STREAM.read() != 0:
+                raise RuntimeError("Sensor stream did not stop; CONTINUOUS_STREAM readback is still set.")
         except Exception as e:
             self._logger.error("stop_stream_failed", error=e)
             raise
@@ -295,19 +317,27 @@ class Senxor(SenxorHelperMixin):
             If the read operation timeout due to other reasons.
 
         """
+        generation = self.regs._operation_generation()
         interface_timeout = self.get_read_timeout() if block else 0
         try:
             header_bytes, data_bytes = self.interface.read(interface_timeout)
+        except (SenxorLostConnectionError, SenxorNotConnectedError):
+            self.regs.invalidate_cache(require_reinitialization=True)
+            raise
         except SenxorResponseTimeoutError as e:
             if not self.is_streaming:
                 raise SenxorResponseTimeoutError("Senxor is not in the stream mode or single capture mode") from None
             raise e
 
         if data_bytes is None:
+            with self.regs._cache_lock:
+                self.regs._check_generation(generation)
             return None, None
         header = np.frombuffer(header_bytes, dtype=np.uint16) if header_bytes is not None else None
         is_adc_enabled = self.fields.ADC_ENABLE.get() == 1
         data = process_senxor_data(data_bytes, adc=is_adc_enabled, dk=self.get_dk_enabled())
+        with self.regs._cache_lock:
+            self.regs._check_generation(generation)
         return header, data
 
     def read_reg(self, reg: int | RegisterName) -> int:

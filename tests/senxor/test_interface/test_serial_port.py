@@ -68,6 +68,27 @@ class TestSerialPort:
 
 
 class TestSerialInterfaceAndTransport:
+    def test_reopening_discards_previous_stream_and_acknowledgements(self):
+        iface = SerialInterface(SerialPort("COM3"))
+        processor = iface.processor
+        processor._buffer.put(b"partial frame")
+        processor.gfra_queue.append((None, b"old frame"))
+        processor.rreg_queue.append(1)
+        processor.wreg_queue.append(True)
+        processor.rrse_queue.append({1: 2})
+        processor.no_module_event.set()
+        processor._fatal_error = ("old error", RuntimeError("old error"))
+
+        processor._on_reader_started()
+
+        assert len(processor._buffer) == 0
+        assert not processor.gfra_queue
+        assert not processor.rreg_queue
+        assert not processor.wreg_queue
+        assert not processor.rrse_queue
+        assert not processor.no_module_event.is_set()
+        assert processor._fatal_error is None
+
     def test_allows_third_party_device(self):
         info = _make_port_info("COM9", vid=0x1A86, pid=0x7523)
         iface = SerialInterface(SerialPort(info, baudrate=921600))

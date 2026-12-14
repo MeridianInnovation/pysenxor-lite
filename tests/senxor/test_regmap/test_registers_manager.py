@@ -1,12 +1,71 @@
+import threading
+
 import pytest
 from structlog.testing import capture_logs
 
+from senxor.error import SenxorReinitializationRequiredError
 from senxor.regmap.base import Register
 from senxor.regmap.core import SenxorRegistersManager
 from tests.senxor.conftest import MockInterface
 
 
 class TestRegistersManager:
+    def test_cache_miss_read_failure_remains_unknown(self, mock_regmap, mock_interface, monkeypatch):
+        mock_regmap.invalidate_cache(0xCA)
+
+        def fail_read(_address):
+            raise TimeoutError("read failed")
+
+        monkeypatch.setattr(mock_interface, "read_reg", fail_read)
+        with pytest.raises(TimeoutError, match="read failed"):
+            mock_regmap.fieldmap.EMISSIVITY.get(refresh=False)
+        assert mock_regmap.cache[0xCA] is None
+        assert mock_regmap.fieldmap.cache["EMISSIVITY"] is None
+
+    def test_failed_write_invalidates_register_and_fields(self, mock_regmap, mock_interface, monkeypatch):
+        mock_regmap.write_reg(0xB1, 0x80)
+
+        def fail_write(address, value):
+            mock_interface.values[address] = value
+            raise TimeoutError("write acknowledged by device but response lost")
+
+        monkeypatch.setattr(mock_interface, "write_reg", fail_write)
+        with pytest.raises(TimeoutError):
+            mock_regmap.write_reg(0xB1, 0)
+        assert mock_regmap.cache[0xB1] is None
+        assert mock_regmap.fieldmap.cache["ADC_ENABLE"] is None
+        assert mock_regmap.fieldmap.ADC_ENABLE.get() == 0
+
+    def test_invalidation_rejects_delayed_read(self, mock_regmap, mock_interface, monkeypatch):
+        started = threading.Event()
+        release = threading.Event()
+        errors = []
+
+        def delayed_read(_address):
+            started.set()
+            assert release.wait(5)
+            return 95
+
+        def read():
+            try:
+                mock_regmap.read_reg(0xCA)
+            except SenxorReinitializationRequiredError as error:
+                errors.append(error)
+
+        monkeypatch.setattr(mock_interface, "read_reg", delayed_read)
+        thread = threading.Thread(target=read)
+        thread.start()
+        try:
+            assert started.wait(5)
+            mock_regmap.invalidate_cache()
+        finally:
+            release.set()
+            thread.join(5)
+        assert not thread.is_alive()
+        assert len(errors) == 1
+        assert mock_regmap.cache[0xCA] is None
+        assert mock_regmap.fieldmap.cache["EMISSIVITY"] is None
+
     def test_attributes(self, mock_regmap: SenxorRegistersManager):
         cache = mock_regmap.cache
         for addr, value in cache.items():
