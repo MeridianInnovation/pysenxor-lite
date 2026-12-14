@@ -1,3 +1,14 @@
+## v3.1.8 (2026-12-14)
+
+### Feat
+
+- Added support for connecting to custom serial / UART SenXor devices by port name (e.g., `SerialPort("COM3", baudrate=921600)`) and introduced `SerialConfig` for full serial parameter control.
+- Added new examples: UART device connection (`example/uart_device.py`) and FastAPI MJPEG streaming over TCP/IP (`example/tcpip_fastapi_mjpeg_streamer.py`).
+
+### Docs
+
+- Added UART device example page and updated the device connection guide with `SerialPort` / `SerialConfig` usage.
+
 ## v3.1.7 (2026-10-29)
 
 ### Fix
