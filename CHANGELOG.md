@@ -6,6 +6,7 @@
 
 ### Fix
 
+- Avoid float64 arrays in default frame conversion, normalization, and LUT resampling while preserving legacy Celsius rounding.
 - Invalidate register and field caches after reset, connection loss, and uncertain writes; require application-managed reconnection after reset.
 - Discard buffered serial frames and acknowledgements when reopening a connection.
 - Verify the continuous-stream bit is clear by hardware readback before completing `stop_stream()`.

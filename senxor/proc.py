@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from importlib.resources import files
 from typing import Any, Literal, cast
 
@@ -84,6 +85,16 @@ class _LazyLutDict(Mapping):
 colormaps: dict[ColormapKey, np.ndarray] = _LazyLutDict()  # type: ignore[reportAssignmentIssue]
 
 
+@lru_cache(maxsize=1)
+def _celsius_lut() -> np.ndarray:
+    # Scalar FP64 arithmetic preserves the legacy NumPy rounding without FP64 frame arrays.
+    return np.fromiter(
+        (np.rint((word / 10 - KELVIN) * 10) / 10 for word in range(65536)),
+        dtype=np.float32,
+        count=65536,
+    )
+
+
 def process_senxor_data(bytes_data: bytes, *, adc: bool = False, dk: bool = False) -> np.ndarray:
     """Process the senxor bytes data to a 2-D frame.
 
@@ -93,7 +104,7 @@ def process_senxor_data(bytes_data: bytes, *, adc: bool = False, dk: bool = Fals
     """
     data = np.frombuffer(bytes_data, dtype=np.uint16)
     if not adc and not dk:
-        data = np.round(data / 10 - KELVIN, 1).astype(np.float32)
+        data = _celsius_lut()[data]
     frame_shape = SENXOR_FRAME_SHAPE.get(data.shape[0], None)
     if frame_shape is None:
         raise ValueError(f"Unknown senxor data size: {data.shape[0]}, please report this issue to the developer.")
@@ -144,7 +155,8 @@ def normalize(
     dtype : numpy.dtype or None, optional
         Desired output data type.
         If None, the input image's data type is used.
-        Default is np.float32.
+        Default is np.float32. Calculations use float32 unless the requested
+        or inherited floating-point output dtype is wider.
 
     Returns
     -------
@@ -199,6 +211,9 @@ def normalize(
 
     """
     target_dtype = dtype if dtype is not None else image.dtype
+    calculation_dtype = (
+        np.float64 if np.issubdtype(target_dtype, np.floating) and np.dtype(target_dtype).itemsize > 4 else np.float32
+    )
 
     if out_range is None:
         if np.issubdtype(target_dtype, np.floating):
@@ -224,16 +239,30 @@ def normalize(
     else:
         in_min, in_max = in_range
 
+    if calculation_dtype is np.float64:
+        if in_max == in_min:
+            normalized_image = np.full_like(image, (float(out_min) + float(out_max)) / 2.0, dtype=np.float64)
+        else:
+            normalized_image = (image.astype(np.float64) - in_min) * ((out_max - out_min) / (in_max - in_min)) + out_min
+        return np.clip(normalized_image, out_min, out_max).astype(target_dtype)
+
     # Handle the case where in_max equals in_min to avoid division by zero
     if in_max == in_min:
         # If all input values are the same, map them to the midpoint of the output range
-        normalized_image = np.full_like(image, (float(out_min) + float(out_max)) / 2.0, dtype=np.float64)
+        normalized_image = np.full_like(image, (float(out_min) + float(out_max)) / 2.0, dtype=calculation_dtype)
     else:
-        # Perform the linear normalizeping using float64 for intermediate precision
-        normalized_image = (image.astype(np.float64) - in_min) * ((out_max - out_min) / (in_max - in_min)) + out_min
+        scale = (float(out_max) - float(out_min)) / (float(in_max) - float(in_min))
+        normalized_image = (
+            (image.astype(calculation_dtype) - calculation_dtype(in_min)) * calculation_dtype(scale)
+            + calculation_dtype(out_min)
+        )
 
     # Clip values to the output range, then cast to target_dtype
-    normalized_image = np.clip(normalized_image, out_min, out_max).astype(target_dtype)
+    normalized_image = np.clip(normalized_image, calculation_dtype(out_min), calculation_dtype(out_max))
+    if np.dtype(target_dtype) == np.dtype(np.int32):
+        bounds = np.iinfo(np.int32)
+        normalized_image = np.clip(normalized_image.astype(np.int64), bounds.min, bounds.max)
+    normalized_image = normalized_image.astype(target_dtype)
 
     return normalized_image
 
@@ -310,11 +339,24 @@ def resample_lut(lut: np.ndarray, n: int) -> np.ndarray:
     if n == m:
         return lut.copy() if lut.shape[0] == n else lut2d.reshape(out_shape)
 
-    x_old = np.linspace(0, 1, m)
-    x_new = np.linspace(0, 1, n)
-    resampled = np.empty((n, 3), dtype=np.float32)
-    for c in range(3):
-        resampled[:, c] = np.interp(x_new, x_old, lut2d[:, c])
+    if m == 0:
+        raise ValueError("The lut must contain at least one entry.")
+    if n < 0:
+        raise ValueError("The output length must not be negative.")
+    if n <= 1:
+        return np.clip(lut2d[:n].astype(np.float32), 0, 255).astype(np.uint8).reshape(out_shape)
+    position = np.arange(n, dtype=np.int64) * (m - 1)
+    left = position // (n - 1)
+    fraction = position % (n - 1)
+    if lut2d.dtype == np.uint8:
+        low = lut2d[left].astype(np.int64)
+        high = lut2d[np.minimum(left + 1, m - 1)].astype(np.int64)
+        resampled = (low * ((n - 1) - fraction[:, None]) + high * fraction[:, None]) // (n - 1)
+    else:
+        low = lut2d[left].astype(np.float32)
+        high = lut2d[np.minimum(left + 1, m - 1)].astype(np.float32)
+        weight = fraction.astype(np.float32)[:, None] / np.float32(n - 1)
+        resampled = low + (high - low) * weight
     resampled = np.clip(resampled, 0, 255).astype(np.uint8)
     return resampled.reshape(out_shape)
 
