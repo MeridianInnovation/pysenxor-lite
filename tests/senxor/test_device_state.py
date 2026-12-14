@@ -28,7 +28,7 @@ class TrackingMockInterface(MockInterface):
 class TestDeviceStateSync:
     @pytest.mark.parametrize(
         ("mode", "sensor_units", "dtype", "expected"),
-        [("c", "dk", np.float32, 26.9), ("dk", "dk", np.uint16, 3000), ("adc", "adc", np.uint16, 3000)],
+        [("c", "dk", np.float32, 26.85), ("dk", "dk", np.uint16, 3000), ("adc", "adc", np.uint16, 3000)],
     )
     def test_frame_output_modes_and_acquisition(self, mode, sensor_units, dtype, expected, monkeypatch):
         interface = TrackingMockInterface(MockDevice())
@@ -71,6 +71,34 @@ class TestDeviceStateSync:
         interface.values[0x31] = 1
         with pytest.raises(RuntimeError, match="encoding"):
             senxor.set_frame_output("dk")
+
+    def test_legacy_rounding_opt_in_applies_to_read_and_callbacks(self, monkeypatch):
+        interface = TrackingMockInterface(MockDevice())
+        _seed_mock_values(interface)
+        senxor = Senxor(interface)
+        assert not senxor.get_celsius_rounding()
+        senxor.set_celsius_rounding(True)
+        data = np.full(80 * 62, 3000, dtype=np.uint16).tobytes()
+        monkeypatch.setattr(interface, "read", lambda _timeout=None: (None, data))
+        senxor.start_stream()
+        with pytest.raises(RuntimeError, match="Stop capture"):
+            senxor.set_celsius_rounding(False)
+        _, frame = senxor.read()
+        assert frame[0, 0] == pytest.approx(26.9)
+        received = []
+
+        def capture(_header, image):
+            received.append(image)
+            senxor._events._acquisition_stop.set()
+
+        senxor._events._data_listener = capture
+        senxor._events._acquisition_stop.clear()
+        senxor._events._acquisition_loop()
+        np.testing.assert_array_equal(received[0], frame)
+        senxor.stop_stream()
+        senxor.set_celsius_rounding(False)
+        with pytest.raises(TypeError, match="boolean"):
+            senxor.set_celsius_rounding(1)
 
     def test_frame_output_mismatch_requires_reinitialization(self, monkeypatch):
         interface = TrackingMockInterface(MockDevice())

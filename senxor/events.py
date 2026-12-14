@@ -117,6 +117,7 @@ class SenxorEvents:
                     cast("bytes", data_bytes),
                     adc=is_adc_enabled,
                     dk=self._senxor.get_dk_enabled(),
+                    round_celsius=self._senxor.get_celsius_rounding(),
                 )
                 with self._senxor.regs._cache_lock:
                     self._senxor.regs._check_generation(generation)

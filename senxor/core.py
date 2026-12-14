@@ -286,7 +286,7 @@ class Senxor(SenxorHelperMixin):
         - header : np.ndarray[uint16], 1-D | None
             - Frame metadata; see the documentation for layout details.
         - frame  : np.ndarray, 2-D, shape (height, width) | None
-            - dtype: float32, unit: Celsius, default output.
+            - dtype: float32, unit: Celsius, unrounded by default.
             - dtype: uint16, unit: dKelvin, to enable dK output, call `set_dk_enabled(True)`.
             - dtype: uint16, raw ADC values, only for developing and debugging.
 
@@ -335,7 +335,9 @@ class Senxor(SenxorHelperMixin):
             return None, None
         header = np.frombuffer(header_bytes, dtype=np.uint16) if header_bytes is not None else None
         is_adc_enabled = self.fields.ADC_ENABLE.get() == 1
-        data = process_senxor_data(data_bytes, adc=is_adc_enabled, dk=self.get_dk_enabled())
+        data = process_senxor_data(
+            data_bytes, adc=is_adc_enabled, dk=self.get_dk_enabled(), round_celsius=self.get_celsius_rounding(),
+        )
         with self.regs._cache_lock:
             self.regs._check_generation(generation)
         return header, data

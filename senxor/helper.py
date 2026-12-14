@@ -24,6 +24,7 @@ class SenxorHelperMixin:
         self.fields: SenxorFieldsManager
         self.regs: SenxorRegistersManager
         self._dk_enabled = False
+        self._celsius_rounding = False
 
     def get_shape(self) -> tuple[int, int]:
         """Get the frame shape(height, width) of the senxor.
@@ -622,6 +623,18 @@ class SenxorHelperMixin:
 
         """
         self._dk_enabled = enabled
+
+    def get_celsius_rounding(self) -> bool:
+        """Return whether legacy one-decimal Celsius rounding is enabled."""
+        return self._celsius_rounding
+
+    def set_celsius_rounding(self, enabled: bool) -> None:
+        """Enable or disable legacy one-decimal Celsius rounding while capture is stopped."""
+        if not isinstance(enabled, bool):
+            raise TypeError("Celsius rounding must be a boolean.")
+        if self.regs.FRAME_MODE.read() & 0x03:
+            raise RuntimeError("Stop capture before changing Celsius rounding.")
+        self._celsius_rounding = enabled
 
     def get_frame_output(self) -> FrameOutputStatus:
         """Read the effective sensor encoding and library frame output."""

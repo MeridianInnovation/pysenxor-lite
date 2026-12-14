@@ -95,16 +95,23 @@ def _celsius_lut() -> np.ndarray:
     )
 
 
-def process_senxor_data(bytes_data: bytes, *, adc: bool = False, dk: bool = False) -> np.ndarray:
+def process_senxor_data(
+    bytes_data: bytes, *, adc: bool = False, dk: bool = False, round_celsius: bool = False,
+) -> np.ndarray:
     """Process the senxor bytes data to a 2-D frame.
 
-    - dtype: float32, unit: Celsius, default output.
+    - dtype: float32, unit: Celsius, unrounded by default.
     - dtype: uint16, unit: dKelvin, enabled by `dk=True`.
     - dtype: uint16, raw ADC values, enabled by `adc=True`; ignores `dk`.
     """
     data = np.frombuffer(bytes_data, dtype=np.uint16)
     if not adc and not dk:
-        data = _celsius_lut()[data]
+        if round_celsius:
+            data = _celsius_lut()[data]
+        else:
+            data = data.astype(np.float32)
+            data -= np.float32(2731.5)
+            data *= np.float32(0.1)
     frame_shape = SENXOR_FRAME_SHAPE.get(data.shape[0], None)
     if frame_shape is None:
         raise ValueError(f"Unknown senxor data size: {data.shape[0]}, please report this issue to the developer.")

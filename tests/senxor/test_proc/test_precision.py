@@ -9,12 +9,36 @@ def test_celsius_conversion_preserves_legacy_rounding_for_every_sensor_word():
     expected = np.round(words / 10 - 273.15, 1).astype(np.float32)
     padded = np.pad(words, (0, (-len(words)) % 2500))
     frames = [
-        process_senxor_data(chunk.tobytes()).ravel()
+        process_senxor_data(chunk.tobytes(), round_celsius=True).ravel()
         for chunk in padded.reshape(-1, 2500)
     ]
     actual = np.concatenate(frames)[:len(words)]
     assert actual.dtype == np.float32
     np.testing.assert_array_equal(actual, expected)
+
+
+def test_unrounded_celsius_preserves_sensor_resolution_over_all_words():
+    words = np.arange(65536, dtype=np.uint16)
+    expected = words.astype(np.float64) / 10 - 273.15
+    padded = np.pad(words, (0, (-len(words)) % 2500))
+    actual = np.concatenate([
+        process_senxor_data(chunk.tobytes()).ravel()
+        for chunk in padded.reshape(-1, 2500)
+    ])[:len(words)]
+    assert actual.dtype == np.float32
+    assert np.max(np.abs(actual - expected)) < 0.0003
+    assert np.max(np.abs(actual[2332:4232] - expected[2332:4232])) < 0.00001
+    assert actual[2733] == pytest.approx(0.15)
+    assert actual[2734] == pytest.approx(0.25)
+    assert actual[3000] == pytest.approx(26.85)
+
+
+@pytest.mark.parametrize("options", [{"adc": True}, {"dk": True}, {"adc": True, "dk": True}])
+def test_rounding_option_does_not_change_native_frames(options):
+    words = np.resize(np.array([0, 2048, 4097, 65535], dtype=np.uint16), 2500)
+    frame = process_senxor_data(words.tobytes(), round_celsius=True, **options)
+    assert frame.dtype == np.uint16
+    np.testing.assert_array_equal(frame.ravel(), words)
 
 
 def test_normalization_defaults_to_float32_and_retains_explicit_float64():

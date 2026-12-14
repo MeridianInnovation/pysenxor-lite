@@ -4,9 +4,14 @@
 
 - Add a verified `c`, `dk`, or `adc` frame-output selector and effective-output status.
 
+### Changed
+
+- Celsius frames are now unrounded FP32 by default, changing values previously rounded to one decimal.
+  Call `set_celsius_rounding(True)` while capture is stopped to restore the previous behavior.
+
 ### Fix
 
-- Avoid float64 arrays in default frame conversion, normalization, and LUT resampling while preserving legacy Celsius rounding.
+- Avoid float64 arrays in default frame conversion, normalization, and LUT resampling.
 - Invalidate register and field caches after reset, connection loss, and uncertain writes; require application-managed reconnection after reset.
 - Discard buffered serial frames and acknowledgements when reopening a connection.
 - Verify the continuous-stream bit is clear by hardware readback before completing `stop_stream()`.
