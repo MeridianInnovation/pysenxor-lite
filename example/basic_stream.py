@@ -11,15 +11,13 @@ import senxor
 from senxor.log import setup_console_logger
 from senxor.proc import apply_colormap, colormaps, enlarge, normalize
 
-import time
-
 # Choose the colormap `inferno`
 cmap = colormaps["inferno"]
 
 if __name__ == "__main__":
     # Setup the logger based on structlog.
     # This is optional.
-    setup_console_logger('INFO')
+    setup_console_logger("INFO")
 
     # List all available devices.
     devices = senxor.list_senxor("serial")
@@ -28,19 +26,13 @@ if __name__ == "__main__":
 
     # Use the `with` statement to ensure the connection is closed after the block.
     with senxor.connect(devices[0]) as dev:
-
         print("connected.")
 
-         # Start the stream.
         dev.start_stream()
 
         while True:
             # Call the `read` function to get the next frame.
-            try:
-                header, frame = dev.read()
-            except Exception as e: 
-                print(f"Error reading frame: {e}")
-                continue
+            header, frame = dev.read()
 
             # Normalize the frame to (0, 1).
             image = normalize(frame, dtype=np.float32)
