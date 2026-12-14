@@ -37,6 +37,7 @@ nav = [
         "examples/fastapi_mjpeg_streamer.md",
         "examples/virtual-camera.md",
         "examples/tcpip_stream.md",
+        "examples/uart_device.md",
     ] },
     { "API Reference" = [
         { "Modules" = [

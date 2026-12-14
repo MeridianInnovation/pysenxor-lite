@@ -49,7 +49,32 @@ def list_senxor_serial_ports(exclude_open_ports: bool = True) -> list[SerialPort
 
 @dataclass(frozen=True)
 class SerialConfig:
-    """Configuration for a serial port connection."""
+    """Configuration for a serial port connection.
+
+    Attributes
+    ----------
+    baudrate : int, optional
+        Baud rate in bits per second, by default 115200.
+    bytesize : int, optional
+        Number of data bits, by default 8.
+    parity : str, optional
+        Parity checking mode (``"N"``, ``"E"``, ``"O"``, ``"M"``, ``"S"``), by default ``"N"``.
+    stopbits : float, optional
+        Number of stop bits, by default 1.
+    xonxoff : bool, optional
+        Enable software flow control, by default False.
+    rtscts : bool, optional
+        Enable hardware (RTS/CTS) flow control, by default False.
+    dsrdtr : bool, optional
+        Enable hardware (DSR/DTR) flow control, by default False.
+    timeout : float | None, optional
+        Read timeout in seconds, by default 1.
+    write_timeout : float | None, optional
+        Write timeout in seconds, by default 0.2.
+    exclusive : bool, optional
+        Set exclusive access mode, by default True.
+
+    """
 
     baudrate: int = 115200
     bytesize: int = 8
@@ -68,6 +93,20 @@ class SerialConfig:
 
 
 class SerialPort(IDevice):
+    """Serial port device descriptor.
+
+    Parameters
+    ----------
+    port : str | ListPortInfo
+        Port name (e.g., ``"COM3"`` or ``"/dev/ttyUSB0"``) or a ``ListPortInfo``
+        instance returned by ``serial.tools.list_ports``.
+    config : SerialConfig | None, optional
+        Serial port configuration. Uses :class:`SerialConfig` defaults if None.
+    baudrate : int | None, optional
+        Optional baud rate override.
+
+    """
+
     INTERFACE_TYPE = "serial"
 
     def __init__(
@@ -166,6 +205,19 @@ class SerialTransport(SerialTransportBase):
 
 
 class SerialInterface(SerialInterfaceBase):
+    """Serial interface for Senxor devices.
+
+    Parameters
+    ----------
+    device : SerialPort
+        The serial port device to connect to.
+    config : SerialConfig | None, optional
+        Serial configuration overriding ``device.config``.
+    baudrate : int | None, optional
+        Optional baud rate override.
+
+    """
+
     TRANSPORT_CLASS = SerialTransport
 
     def __init__(
