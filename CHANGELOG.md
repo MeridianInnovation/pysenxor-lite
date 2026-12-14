@@ -1,5 +1,9 @@
 ## Unreleased
 
+### Added
+
+- Add a verified `c`, `dk`, or `adc` frame-output selector and effective-output status.
+
 ### Fix
 
 - Invalidate register and field caches after reset, connection loss, and uncertain writes; require application-managed reconnection after reset.

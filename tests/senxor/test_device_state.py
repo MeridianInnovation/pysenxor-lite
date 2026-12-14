@@ -26,6 +26,80 @@ class TrackingMockInterface(MockInterface):
 
 
 class TestDeviceStateSync:
+    @pytest.mark.parametrize(
+        ("mode", "sensor_units", "dtype", "expected"),
+        [("c", "dk", np.float32, 26.9), ("dk", "dk", np.uint16, 3000), ("adc", "adc", np.uint16, 3000)],
+    )
+    def test_frame_output_modes_and_acquisition(self, mode, sensor_units, dtype, expected, monkeypatch):
+        interface = TrackingMockInterface(MockDevice())
+        _seed_mock_values(interface)
+        interface.values[0xB1] = 0x40
+        senxor = Senxor(interface)
+        status = senxor.set_frame_output(mode)
+        assert status == {
+            "mode": mode, "sensor_units": sensor_units, "frame_units": mode, "dtype": np.dtype(dtype).name,
+        }
+        assert interface.values[0xB1] & 0x40
+        data = np.full(80 * 62, 3000, dtype=np.uint16).tobytes()
+        monkeypatch.setattr(interface, "read", lambda _timeout=None: (None, data))
+        senxor.start_stream()
+        _, frame = senxor.read()
+        assert frame.dtype == dtype
+        assert frame[0, 0] == pytest.approx(expected)
+        frames = []
+
+        def capture(_header, image):
+            frames.append(image)
+            senxor._events._acquisition_stop.set()
+
+        senxor._events._data_listener = capture
+        senxor._events._acquisition_stop.clear()
+        senxor._events._acquisition_loop()
+        np.testing.assert_array_equal(frames[0], frame)
+        senxor.stop_stream()
+
+    def test_frame_output_rejects_streaming_and_unverified_sensor_encoding(self):
+        interface = TrackingMockInterface(MockDevice())
+        _seed_mock_values(interface)
+        senxor = Senxor(interface)
+        with pytest.raises(ValueError, match="Unsupported frame output"):
+            senxor.set_frame_output("ck")
+        senxor.start_stream()
+        with pytest.raises(RuntimeError, match="Stop streaming"):
+            senxor.set_frame_output("adc")
+        senxor.stop_stream()
+        interface.values[0x31] = 1
+        with pytest.raises(RuntimeError, match="encoding"):
+            senxor.set_frame_output("dk")
+
+    def test_frame_output_mismatch_requires_reinitialization(self, monkeypatch):
+        interface = TrackingMockInterface(MockDevice())
+        _seed_mock_values(interface)
+        senxor = Senxor(interface)
+        original_write = interface.write_reg
+
+        def ignore_adc(address, value):
+            if address != 0xB1:
+                original_write(address, value)
+
+        monkeypatch.setattr(interface, "write_reg", ignore_adc)
+        with pytest.raises(RuntimeError, match="ADC output readback"):
+            senxor.set_frame_output("adc")
+        with pytest.raises(SenxorReinitializationRequiredError):
+            senxor.get_frame_output()
+
+    def test_frame_output_final_readback_mismatch_requires_reinitialization(self, monkeypatch):
+        interface = TrackingMockInterface(MockDevice())
+        _seed_mock_values(interface)
+        senxor = Senxor(interface)
+        monkeypatch.setattr(senxor, "get_frame_output", lambda: {
+            "mode": "c", "sensor_units": "dk", "frame_units": "c", "dtype": "float32",
+        })
+        with pytest.raises(RuntimeError, match="changed during final readback"):
+            senxor.set_frame_output("adc")
+        with pytest.raises(SenxorReinitializationRequiredError):
+            senxor.fields.ADC_ENABLE.read()
+
     def test_open_does_not_configure_device_if_stream_stop_fails(self, monkeypatch):
         interface = TrackingMockInterface(MockDevice())
         _seed_mock_values(interface)

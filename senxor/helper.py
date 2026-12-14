@@ -1,10 +1,20 @@
 # Copyright (c) 2025-2026 Meridian Innovation. All rights reserved.
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal, TypedDict, cast
 
 from senxor.consts import SENXOR_TYPE2FRAME_SHAPE
 
 if TYPE_CHECKING:
     from senxor.regmap.core import SenxorFieldsManager, SenxorRegistersManager
+
+
+FrameOutputMode = Literal["c", "dk", "adc"]
+
+
+class FrameOutputStatus(TypedDict):
+    mode: FrameOutputMode
+    sensor_units: Literal["dk", "adc"]
+    frame_units: Literal["c", "dk", "adc"]
+    dtype: Literal["float32", "uint16"]
 
 
 class SenxorHelperMixin:
@@ -612,3 +622,35 @@ class SenxorHelperMixin:
 
         """
         self._dk_enabled = enabled
+
+    def get_frame_output(self) -> FrameOutputStatus:
+        """Read the effective sensor encoding and library frame output."""
+        if self.fields.TEMP_UNITS.read() != 0:
+            raise RuntimeError("The sensor temperature encoding is not the supported dK default.")
+        adc_enabled = self.fields.ADC_ENABLE.read() == 1
+        if adc_enabled:
+            return {"mode": "adc", "sensor_units": "adc", "frame_units": "adc", "dtype": "uint16"}
+        if self._dk_enabled:
+            return {"mode": "dk", "sensor_units": "dk", "frame_units": "dk", "dtype": "uint16"}
+        return {"mode": "c", "sensor_units": "dk", "frame_units": "c", "dtype": "float32"}
+
+    def set_frame_output(self, mode: FrameOutputMode) -> FrameOutputStatus:
+        """Configure and verify frame output while continuous streaming is stopped."""
+        if mode not in {"c", "dk", "adc"}:
+            raise ValueError(f"Unsupported frame output {mode!r}; expected 'c', 'dk', or 'adc'.")
+        if self.regs.FRAME_MODE.read() & 0x03:
+            raise RuntimeError("Stop streaming and single-frame capture before changing frame output.")
+        if self.fields.TEMP_UNITS.read() != 0:
+            raise RuntimeError("The sensor temperature encoding is not the supported dK default.")
+        try:
+            self.fields.ADC_ENABLE.set(int(mode == "adc"))
+            if self.fields.ADC_ENABLE.read() != int(mode == "adc"):
+                raise RuntimeError("Sensor ADC output readback did not match the requested mode.")
+            self._dk_enabled = mode != "c"
+            status = self.get_frame_output()
+            if status["mode"] != mode:
+                raise RuntimeError("Sensor output changed during final readback.")
+            return status
+        except Exception:
+            self.regs.invalidate_cache(require_reinitialization=True)
+            raise
