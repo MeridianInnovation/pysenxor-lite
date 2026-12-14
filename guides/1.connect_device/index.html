@@ -633,6 +633,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#8-connecting-a-non-evk-serial-device-eg-uart" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        8. Connecting a non-EVK serial device (e.g., UART)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#summary" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1144,6 +1155,33 @@
     
   
   TCP/IP Stream
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/uart_device/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  UART Device
 
     
   </span>
@@ -1832,6 +1870,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#8-connecting-a-non-evk-serial-device-eg-uart" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        8. Connecting a non-EVK serial device (e.g., UART)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#summary" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1954,8 +2003,7 @@
 <h2 id="2-list-all-available-devices">2. List all available devices.</h2>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">devices</span> <span class="o">=</span> <span class="n">list_senxor</span><span class="p">(</span><span class="s2">&quot;serial&quot;</span><span class="p">)</span>
 </span></code></pre></div>
-<p>The <code>interface</code> argument is a positional parameter that specifies the interface type to search for devices, by default is <code>"serial"</code>.</p>
-<p><strong>Note:</strong> Currently, only the serial port interface (<code>"serial"</code>) is supported.</p>
+<p>The <code>interface</code> argument is a positional parameter that specifies the interface type to search for devices, by default <code>"serial"</code>.</p>
 <h2 id="3-connect-to-the-first-available-device">3. Connect to the first available device.</h2>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">if</span> <span class="ow">not</span> <span class="n">devices</span><span class="p">:</span>
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">&quot;No devices found&quot;</span><span class="p">)</span>
@@ -2003,10 +2051,25 @@
 </span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>Is connected: True
 </span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>Is connected: False
 </span></code></pre></div></p>
+<h2 id="8-connecting-a-non-evk-serial-device-eg-uart">8. Connecting a non-EVK serial device (e.g., UART)</h2>
+<p>For non-EVK serial devices (such as a UART module connected via a USB-to-UART adapter), specify the port name and serial parameters with <a href="../../api/interface/serial_port/"><code>SerialPort</code></a> and <a href="../../api/interface/serial_port/"><code>SerialConfig</code></a>:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">senxor</span><span class="w"> </span><span class="kn">import</span> <span class="n">connect</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">senxor.interface.serial_port</span><span class="w"> </span><span class="kn">import</span> <span class="n">SerialConfig</span><span class="p">,</span> <span class="n">SerialPort</span>
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>
+</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="c1"># Specify port name and baudrate directly:</span>
+</span><span id="__span-10-5"><a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="k">with</span> <span class="n">connect</span><span class="p">(</span><span class="n">SerialPort</span><span class="p">(</span><span class="s2">&quot;COM3&quot;</span><span class="p">,</span> <span class="n">baudrate</span><span class="o">=</span><span class="mi">921600</span><span class="p">))</span> <span class="k">as</span> <span class="n">dev</span><span class="p">:</span>
+</span><span id="__span-10-6"><a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Connected to </span><span class="si">{</span><span class="n">dev</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span><span id="__span-10-7"><a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a>
+</span><span id="__span-10-8"><a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="c1"># Or use SerialConfig for full control over serial parameters:</span>
+</span><span id="__span-10-9"><a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="n">config</span> <span class="o">=</span> <span class="n">SerialConfig</span><span class="p">(</span><span class="n">baudrate</span><span class="o">=</span><span class="mi">921600</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="mf">2.0</span><span class="p">)</span>
+</span><span id="__span-10-10"><a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="k">with</span> <span class="n">connect</span><span class="p">(</span><span class="n">SerialPort</span><span class="p">(</span><span class="s2">&quot;COM3&quot;</span><span class="p">,</span> <span class="n">config</span><span class="o">=</span><span class="n">config</span><span class="p">))</span> <span class="k">as</span> <span class="n">dev</span><span class="p">:</span>
+</span><span id="__span-10-11"><a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Connected to </span><span class="si">{</span><span class="n">dev</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</span></code></pre></div>
 <h2 id="summary">Summary</h2>
 <ul>
 <li><code>list_senxor()</code> lists all available devices.</li>
 <li><code>connect()</code> connects to a device.</li>
+<li><code>SerialPort</code> and <code>SerialConfig</code> allow connecting to custom serial ports with custom parameters.</li>
 </ul>
 
 
