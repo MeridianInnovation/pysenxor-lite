@@ -1,3 +1,11 @@
+"""FastAPI MJPEG Streamer for Senxor thermal cameras.
+
+External dependencies:
+- fastapi
+- uvicorn
+- opencv-python
+"""
+
 import asyncio
 from contextlib import asynccontextmanager
 
